@@ -13,15 +13,15 @@ Vagrant.configure(2) do |config|
   # We build our own Debian 13 libvirt box with Packer and then consume it here.
   # This avoids depending on HashiCorp's public registry and keeps the box source
   # explicit and reproducible. Register it first with packer-debian-box/create-box.sh.
-  config.vm.box = 'debian13-official'
+  config.vm.box = 'debian13-libvirt'
   config.vm.box_version = '13.8.0'
 
   # Disable automatic box update checking. We are intentionally pinning to our
   # custom artifact for this project.
   config.vm.box_check_update = false
 
-  config.vm.define 'Server' do |control|
-    control.vm.hostname = 'ebennixServer'
+  config.vm.define 'ebennixS' do |control|
+    control.vm.hostname = 'ebennixS'
     control.vm.network 'private_network', ip: '192.168.56.110'
 
     # Provider-specific configuration so you can fine-tune various
@@ -29,8 +29,8 @@ Vagrant.configure(2) do |config|
     # View the documentation for the provider you are using for more
     # information on available options.
     control.vm.provider 'libvirt' do |kvm|
-      kvm.cpus = 2
-      kvm.memory = 2048
+      kvm.cpus = 1
+      kvm.memory = 1024
     end
 
     # Enable provisioning with a shell script. Additional provisioners such as
@@ -40,11 +40,11 @@ Vagrant.configure(2) do |config|
       apt-get update
       apt-get -y upgrade
     SHELL
-    # control.vm.provision 'shell', path: './scripts/server.sh'
+    control.vm.provision 'shell', path: './scripts/server.sh'
   end
 
-  config.vm.define 'ServerWorker' do |control|
-    control.vm.hostname = 'ebennixServerWorker'
+  config.vm.define 'ebennixSW' do |control|
+    control.vm.hostname = 'ebennixSW'
     control.vm.network 'private_network', ip: '192.168.56.111'
 
     # Provider-specific configuration so you can fine-tune various
@@ -52,8 +52,8 @@ Vagrant.configure(2) do |config|
     # View the documentation for the provider you are using for more
     # information on available options.
     control.vm.provider 'libvirt' do |kvm|
-      kvm.cpus = 2
-      kvm.memory = 2048
+      kvm.cpus = 1
+      kvm.memory = 1024
     end
 
     # Enable provisioning with a shell script. Additional provisioners such as
@@ -63,7 +63,7 @@ Vagrant.configure(2) do |config|
       apt-get update
       apt-get -y upgrade
     SHELL
-    # control.vm.provision 'shell', path: './scripts/worker.sh'
+    control.vm.provision 'shell', path: './scripts/worker.sh'
   end
 
 

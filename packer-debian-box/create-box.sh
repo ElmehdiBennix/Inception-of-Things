@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
 #
-# Build the Debian 13 libvirt Vagrant box with Packer.
+# Build the Debian 13 libvirt Vagrant box with Packer (This is a one shot build script run once).
 # Usage: ./create-box.sh
 #
 set -euo pipefail
 
 TEMPLATE="./debian.libvirt.pkr.hcl"
+
+################################################################################################
+## VARS
+
 BOX_FILE="./debian13-libvirt.box"
-BOX_NAME="debian13-official"
+BOX_JSON="debian13-libvirt.json"
+
+BOX_NAME="debian13-libvirt"
 BOX_VERSION="13.8.0"
-PROVIDER="libvirt"
+BOX_PROVIDER="libvirt"
+
 OUTPUT_DIR="output-debian13-libvirt-box"
+
+################################################################################################
 
 # Always run from this script's directory: http_directory and paths are relative.
 cd "$(dirname "$(readlink -f "$0")")"
@@ -51,15 +60,15 @@ packer validate "$TEMPLATE"
 # reuse a non-empty one. Remove only this build's directory.
 rm -rf "$OUTPUT_DIR"
 
-packer build    "$TEMPLATE"
+packer build "$TEMPLATE"
 
 [[ -f "$BOX_FILE" ]] || die "build finished but '$BOX_FILE' was not produced"
 
 # --- Register with Vagrant (idempotent) --------------------------------------
 if vagrant box list | awk '{print $1}' | grep -qx "$BOX_NAME"; then
   echo "box '$BOX_NAME' already exists; replacing it"
-  vagrant box remove "$BOX_NAME" --provider "$PROVIDER" --all --force
+  vagrant box remove "$BOX_NAME" --provider "$BOX_PROVIDER" --all --force
 fi
 
-vagrant box add "$BOX_NAME" "$BOX_FILE" --provider "$PROVIDER" --box-version "$BOX_VERSION"
+vagrant box add "$BOX_JSON"
 echo "done: '$BOX_NAME' ($BOX_VERSION) added from $BOX_FILE"

@@ -1,0 +1,14 @@
+{
+  "name": "debian13-libvirt",
+  "versions": [
+    {
+      "version": "13.8.0",
+      "providers": [
+        {
+          "name": "libvirt",
+          "url": "debian13-libvirt.box"
+        }
+      ]
+    }
+  ]
+}
