@@ -1,2 +1,6 @@
 .vagrant/
 **/*.box
+output-*/
+packer_cache/
+crash.log
+*.log

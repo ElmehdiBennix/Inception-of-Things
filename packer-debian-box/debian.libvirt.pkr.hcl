@@ -1,19 +1,23 @@
 packer {
+  required_version = ">= 1.10.0"
+
+  # Exact versions: Packer has no dependency lock file
   required_plugins {
     qemu = {
-      version = ">= 1.1.8"
+      version = "= 1.1.8"
       source  = "github.com/hashicorp/qemu"
     }
     vagrant = {
-      version = ">= 1.1.7"
+      version = "= 1.1.7"
       source  = "github.com/hashicorp/vagrant"
     }
   }
 }
 
-variable "image_url" {
+# Debian removes old point releases from /debian-cd/ once a newer one ships we will use the archive image for the job.
+variable "image_archive_url" {
   type    = string
-  default = "https://cdimage.debian.org/debian-cd/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
+  default = "https://cdimage.debian.org/mirror/cdimage/archive/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
 }
 
 variable "image_checksum" {
@@ -22,24 +26,29 @@ variable "image_checksum" {
 }
 
 source "qemu" "debian13" {
-  accelerator  = "kvm"
-  format       = "qcow2"
-  headless     = false
+  accelerator = "kvm"
+  format      = "qcow2"
+  headless    = false
 
-  iso_url      = var.image_url
+  iso_urls     = [var.image_archive_url]
   iso_checksum = var.image_checksum
 
-  cpus         = 2
-  memory       = 2048
-  disk_size    = "5000M"
+  cpus               = 2
+  memory             = 2048
+  disk_size          = "5000M"
+  cpu_model          = "host"
+  disk_cache         = "unsafe"
+  disk_discard       = "unmap"
+  disk_detect_zeroes = "unmap"
+  disk_compression   = true
 
   vm_name = "debian13.8.0-packer"
 
   http_directory = "http"
-  
-  boot_wait = "5s"
+
+  boot_wait = "10s"
   boot_command = [
-    "<esc><wait>",
+    "<esc><wait5>",
     "install auto=true priority=critical preseed/url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/preseed.cfg locale=en_US keymap=us hostname=debian13 domain=local <enter>",
   ]
 
@@ -54,15 +63,21 @@ build {
   name    = "debian13-libvirt-box"
   sources = ["source.qemu.debian13"]
 
+  # Vendor the Vagrant insecure key in the repo: no TLS bypass, no dependency
+  # on raw.githubusercontent.com at build time.
+  provisioner "file" {
+    source      = "files/vagrant.pub"
+    destination = "/tmp/vagrant.pub"
+  }
+
   provisioner "shell" {
-    inline = [
-      "echo 'Preparing box for Vagrant...'",
-      "mkdir -p /home/vagrant/.ssh",
-      "chmod 700 /home/vagrant/.ssh",
-      "wget --no-check-certificate https://raw.githubusercontent.com/hashicorp/vagrant/main/keys/vagrant.pub -O /home/vagrant/.ssh/authorized_keys",
-      "chmod 600 /home/vagrant/.ssh/authorized_keys",
-      "chown -R vagrant:vagrant /home/vagrant/.ssh",
-    ]
+    script = "scripts/vagrant.sh"
+  }
+
+  # Shrink the image and reset per-machine state before packaging.
+  provisioner "shell" {
+    execute_command = "sudo -E sh -eux '{{ .Path }}'"
+    script          = "scripts/cleanup.sh"
   }
 
   post-processor "vagrant" {
