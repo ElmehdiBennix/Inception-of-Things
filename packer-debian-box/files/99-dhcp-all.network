@@ -1,0 +1,7 @@
+[Match]
+Name=enp*s* ; ens* ; eno* ; eth*
+
+[Network]
+DHCP=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no

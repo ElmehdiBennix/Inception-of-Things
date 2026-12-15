@@ -70,6 +70,20 @@ build {
     destination = "/tmp/vagrant.pub"
   }
 
+  # Install systemd-networkd config so ANY additional NIC (private_network) gets
+  # DHCP automatically. Fixes "Waiting for domain to get an IP address..." on libvirt.
+  provisioner "file" {
+    source      = "files/99-dhcp-all.network"
+    destination = "/tmp/99-dhcp-all.network"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "sudo mv /tmp/99-dhcp-all.network /etc/systemd/network/99-dhcp-all.network",
+      "sudo systemctl enable systemd-networkd",
+    ]
+  }
+
   provisioner "shell" {
     script = "scripts/vagrant.sh"
   }
