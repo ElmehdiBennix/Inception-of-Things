@@ -55,68 +55,112 @@ the other).
 
 ### 1. Box and provider (`p1/Vagrantfile`)
 
-- `config.vm.box` and `config.vm.box_version` pin the custom
-  `debian13-official` box to `13.8.0`; `box_check_update = false` stops Vagrant
-  from looking for a newer box online. The box is built and registered by
-  [`Docs/Packer.md`](Packer.md), so the VM contents are reproducible.
+- `config.vm.box` and `config.vm.box_version` pin the custom `debian13-libvirt`
+  box to `13.8.0`; `box_check_update = false` stops Vagrant from looking for a
+  newer box online. The box is not downloaded from a registry: it is built with
+  Packer from [`packer-debian-box/`](../packer-debian-box) and registered by
+  `make packer-box`, which is the "box you build yourself" option the assignment
+  allows (the Vagrantfile header names that origin).
 - The box only exists for **libvirt**, so start with
   `vagrant up --provider libvirt` (Vagrant's default provider is VirtualBox).
-- `config.vm.provider 'libvirt'` exposes libvirt-specific settings: `cpus = 2`
-  and `memory = 2048` per machine. The provider is the `vagrant-libvirt` plugin,
-  which translates these into a libvirt domain.
+- `config.vm.provider 'libvirt'` exposes libvirt-specific settings: `cpus = 1`
+  and `memory = 1024` per machine, the minimum the subject advises. The provider
+  is the `vagrant-libvirt` plugin, which translates these into a libvirt domain.
+- `qemu_use_agent = true` lets Vagrant ask the `qemu-guest-agent` for the guest
+  addresses instead of deriving them from DHCP leases.
 
 ### 2. Multi-machine topology and network
 
-- `config.vm.define 'Server'` creates a machine named `Server` with hostname
-  `ebennixServer` and private IP `192.168.56.110`.
-- `config.vm.define 'ServerWorker'` creates `ServerWorker` with hostname
-  `ebennixServerWorker` and private IP `192.168.56.111`.
-- `private_network` attaches both VMs to a libvirt-managed private network: the
-  host can reach each VM at its static IP, and the two VMs can reach each other.
-  Static IPs matter: the K3s server advertises `https://192.168.56.110:6443`, and
-  the agent uses that same address to join.
+- `config.vm.define 'ebennixS'` creates a machine named `ebennixS` with hostname
+  `ebennixS` and cluster IP `192.168.56.110`.
+- `config.vm.define 'ebennixSW'` creates `ebennixSW` with hostname `ebennixSW`
+  and cluster IP `192.168.56.111`. The subject wants the login followed by `S`
+  for the server and `SW` for the server worker.
+- `private_network` attaches both VMs to a libvirt-managed private network
+  (`p10`, bridge `virbr2`, 192.168.56.0/24): the host can reach each VM at its
+  static IP, and the two VMs can reach each other. Static IPs matter: the K3s
+  server advertises `https://192.168.56.110:6443`, and the agent uses that same
+  address to join.
+- vagrant-libvirt attaches `private_network, ip:` to the libvirt network, and
+  Vagrant's Debian guest capability writes the address into the guest as
+  `/etc/systemd/network/50-vagrant-ens7.network` (`DHCP=no` + `Address=`), which
+  outranks the box's `99-dhcp-all.network`. The management NIC `ens6` keeps
+  DHCP, so there is a single default route and `ens7` is purely the cluster link.
 - Both machines get their own provider block, so each VM is sized independently.
 
 ### 3. Provisioning
 
-- Each machine runs an inline shell provisioner: `apt-get update` followed by
-  `apt-get -y upgrade`, executed as `vagrant`, which has passwordless sudo from
-  the preseed.
-- The per-role scripts `p1/scripts/server.sh` and `p1/scripts/worker.sh` are
-  already wired in the file but commented out. They are where the K3s server
-  install and the agent join belong.
+- The default `/vagrant` synced folder is disabled: vagrant-libvirt defaults to
+  NFS, which makes Vagrant `apt install nfs-common` *before* provisioning runs
+  (a chicken-and-egg with the guest resolver) and needs an NFS export on the
+  host. Use `type: '9p'` instead if a shared folder is ever needed.
+- The box ships a static `/etc/resolv.conf` pointing at the libvirt gateway
+  (`packer-debian-box/files/resolv.conf`), so the guest can resolve names and
+  download K3s on first boot; the Vagrantfile does not repeat that setup.
+- Secrets live in the sops-encrypted `.env` at the repository root. When a
+  command can provision (`up`, `provision`, `reload --provision`), the
+  `Vagrantfile` decrypts it with `sops`, reads `K3S_TOKEN`, and passes it to the
+  role script as a provisioner environment variable. The token is not uploaded
+  to the guest or written to a tracked file. See `.env.template` and
+  [`Part_1.md`](Part_1.md) for the workflow.
+- The role script does the real work: `server.sh` installs K3s in `server` mode,
+  `worker.sh` does the same in `agent` mode after waiting for
+  `https://192.168.56.110:6443`. See [`Part_1.md`](Part_1.md) for the exact flags.
+- Shell provisioners run as root (Vagrant's `privileged` default is true); the
+  `vagrant` user has passwordless sudo from the preseed for interactive use.
 - Provisioners run on the first `vagrant up`; `vagrant provision` re-runs them on
-  a running machine, and `vagrant up --provision` forces them again.
+  a running machine, and `vagrant up --provision` forces them again. The K3s
+  installs are guarded on their systemd unit, so re-provisioning does not
+  restart a working cluster; changing the K3s flags needs `vagrant destroy -f`.
 
 ## Practice:
 
 ```bash
+# from the repository root
+cp .env.template .env             # set K3S_TOKEN (openssl rand -hex 16)
+make secrets-encrypt              # sops --encrypt --in-place .env
+make packer-box                   # build + register the box (once)
+make up                           # create and provision both VMs
+
 cd p1
-vagrant box list                  # expect debian13-official (13.8.0)
-vagrant status                    # Server + ServerWorker, not created
-vagrant up --provider libvirt     # create and provision both VMs
-vagrant ssh Server
-vagrant ssh ServerWorker
-vagrant provision Server          # re-run provisioning after editing a script
+vagrant box list                  # expect debian13-libvirt (libvirt, 13.8.0)
+vagrant status                    # ebennixS + ebennixSW, running
+vagrant ssh ebennixS              # kubectl get nodes
+vagrant ssh ebennixSW             # systemctl is-active k3s-agent
+vagrant provision                 # re-run provisioning (does not restart K3s)
 vagrant halt                      # graceful shutdown
 vagrant destroy -f                # delete both VMs and their disks
 ```
 
+The same commands exist at the repository root: `make up`,
+`make ssh VM=ebennixSW`, `make provision`, `make destroy`.
+
 Requirements: `vagrant` with the `vagrant-libvirt` plugin, a running libvirt
-daemon with QEMU/KVM, your user in the `libvirt` group, and the box registered
-(`packer-debian-box/create-box.sh`).
+daemon with QEMU/KVM, your user allowed to talk to libvirt (member of the
+`libvirt` group or authorised through polkit), the box built and registered
+(`make packer-box`), and `sops` + `age` with the key needed to decrypt `.env`.
+Without that key, replace the recipient in `.sops.yaml` with your own and
+re-encrypt a fresh `.env` (see `.env.template`).
 
 Common gotchas: the wrong provider (the box is libvirt-only); a box version
 mismatch after rebuilding (`vagrant destroy -f` then `vagrant up`); and a private
 IP range that collides with an existing libvirt network.
 
+If ufw is enabled, guests cannot reach libvirt's dnsmasq (DHCP, DNS) or the
+internet until its bridge traffic is allowed. ufw's default `DROP` input policy
+silently swallows UDP 67/68 and broadcasts, so the VM boots with no address and
+`vagrant ssh` fails with "not yet ready for SSH". Run `sudo scripts/libvirt-ufw.sh`
+(or `make host-ufw`) once per host; it adds `virbr+`/`vnet+` rules to
+`/etc/ufw/before.rules` and reloads ufw.
+
 ## Conclusion:
 
 The `Vagrantfile` is the single source of truth for Part 1: a pinned box, fixed
-addresses, per-machine resources, and one provisioning entry point per role.
-Rebuilding the whole lab is `vagrant destroy -f && vagrant up --provider libvirt`.
+addresses, per-machine resources, the sops-backed secret, and one provisioning
+entry point per role. Rebuilding the whole lab is
+`vagrant destroy -f && vagrant up --provider libvirt`.
 
-## Refrances:
+## References:
 
 - Official Vagrant documentation: boxes, providers, networking, provisioners and the CLI. https://developer.hashicorp.com/vagrant/docs
 

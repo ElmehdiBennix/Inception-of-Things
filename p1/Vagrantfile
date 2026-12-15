@@ -1,105 +1,107 @@
 # -*- mode: ruby -*-
 # vi: set ft=ruby :
 
-# All Vagrant configuration is done below. The "2" in Vagrant.configure
-# configures the configuration version (we support older styles for
-# backwards compatibility). Please don't change it unless you know what
-# you're doing.
+# Part 1: two Debian 13 VMs on libvirt, one K3s controller and one K3s agent.
+#
+# The box is built from this repository with Packer (packer-debian-box/, Debian 13
+# netinst) and registered locally by `make packer-box`. Nothing comes from the
+# public registry: that is the "box you build yourself" option the assignment
+# allows, and the version pin below only matches the artifact that script adds.
 Vagrant.configure(2) do |config|
-  # The most common configuration options are documented and commented below.
-  # For a complete reference, please see the online documentation at
-  # https://docs.vagrantup.com.
-
-  # We build our own Debian 13 libvirt box with Packer and then consume it here.
-  # This avoids depending on HashiCorp's public registry and keeps the box source
-  # explicit and reproducible. Register it first with packer-debian-box/create-box.sh.
   config.vm.box = 'debian13-libvirt'
   config.vm.box_version = '13.8.0'
 
-  # Disable automatic box update checking. We are intentionally pinning to our
-  # custom artifact for this project.
+  # We pin our own artifact, so never look for a newer box online.
   config.vm.box_check_update = false
 
-  config.vm.define 'ebennixS' do |control|
-    control.vm.hostname = 'ebennixS'
-    control.vm.network 'private_network', ip: '192.168.56.110'
+  # Part 1 does not use the /vagrant shared folder, and vagrant-libvirt defaults
+  # it to NFS: Vagrant would then install nfs-common in the guest *before*
+  # provisioning runs (and the host would need an NFS export). Use `type: '9p'`
+  # instead if a shared folder is ever needed.
+  config.vm.synced_folder '.', '/vagrant', disabled: true
 
-    # Provider-specific configuration so you can fine-tune various
-    # backing providers for Vagrant. These expose provider-specific options.
-    # View the documentation for the provider you are using for more
-    # information on available options.
-    control.vm.provider 'libvirt' do |kvm|
-      kvm.cpus = 1
-      kvm.memory = 1024
+  # The cluster token comes from the sops-encrypted .env at the repository root.
+  # Only commands that can provision need it: `vagrant destroy` and `ssh` must
+  # keep working when the age key is not available.
+  env_file = File.expand_path('../.env', __dir__)
+  needs_token = %w[up provision].include?(ARGV.first) ||
+                (ARGV.first == 'reload' && ARGV.include?('--provision'))
+
+  k3s_token = nil
+  if needs_token
+    unless File.file?(env_file)
+      abort <<~MSG
+        error: #{env_file} is missing.
+        Copy .env.template to .env, set K3S_TOKEN, and run `make secrets-encrypt`;
+        see .env.template for the sops/age workflow.
+      MSG
     end
 
-    # Enable provisioning with a shell script. Additional provisioners such as
-    # Ansible, Chef, Docker, Puppet and Salt are also available. Please see the
-    # documentation for more information about their specific syntax and use.
-    control.vm.provision 'shell', inline: <<-SHELL
-      apt-get update
-      apt-get -y upgrade
-    SHELL
-    control.vm.provision 'shell', path: './scripts/server.sh'
-  end
-
-  config.vm.define 'ebennixSW' do |control|
-    control.vm.hostname = 'ebennixSW'
-    control.vm.network 'private_network', ip: '192.168.56.111'
-
-    # Provider-specific configuration so you can fine-tune various
-    # backing providers for Vagrant. These expose provider-specific options.
-    # View the documentation for the provider you are using for more
-    # information on available options.
-    control.vm.provider 'libvirt' do |kvm|
-      kvm.cpus = 1
-      kvm.memory = 1024
+    env_body = File.read(env_file)
+    if env_body.include?('sops_version=')
+      require 'open3'
+      begin
+        env_body, _env_err, env_status = Open3.capture3(
+          'sops', '--decrypt', '--input-type', 'dotenv', '--output-type', 'dotenv', env_file
+        )
+      rescue Errno::ENOENT
+        abort 'error: sops is required to decrypt .env; see .env.template'
+      end
+      unless env_status.success?
+        abort <<~MSG
+          error: cannot decrypt #{env_file} with sops.
+          Check that the age private key is available (default:
+          ~/.config/sops/age/keys.txt) or replace the recipient in .sops.yaml
+          with your own key; see .env.template.
+        MSG
+      end
     end
 
-    # Enable provisioning with a shell script. Additional provisioners such as
-    # Ansible, Chef, Docker, Puppet and Salt are also available. Please see the
-    # documentation for more information about their specific syntax and use.
-    control.vm.provision 'shell', inline: <<-SHELL
-      apt-get update
-      apt-get -y upgrade
-    SHELL
-    control.vm.provision 'shell', path: './scripts/worker.sh'
+    k3s_token = env_body[/^\s*(?:export\s+)?K3S_TOKEN\s*=\s*(.*?)\s*$/, 1]
+    if k3s_token && k3s_token.length >= 2 &&
+       ['"', "'"].include?(k3s_token[0]) && k3s_token[-1] == k3s_token[0]
+      k3s_token = k3s_token[1..-2]
+    end
+
+    if k3s_token.nil? || k3s_token.empty? || k3s_token == 'replace-me'
+      abort <<~MSG
+        error: K3S_TOKEN is missing from #{env_file}.
+        Copy .env.template to .env, set K3S_TOKEN, and run `make secrets-encrypt`;
+        see .env.template for the sops/age workflow.
+      MSG
+    end
   end
 
+  config.vm.define 'ebennixS' do |server|
+    server.vm.hostname = 'ebennixS'
 
-  ### NETWORK DOCS:
+    # Dedicated cluster interface: Vagrant adds the NIC to the libvirt network
+    # and its Debian guest writes the static address inside the guest
+    # (/etc/systemd/network/50-vagrant-ens7.network) before provisioning.
+    server.vm.network 'private_network', ip: '192.168.56.110'
 
-  # Create a forwarded port mapping which allows access to a specific port
-  # within the machine from a port on the host machine. In the example below,
-  # accessing "localhost:8080" will access port 80 on the guest machine.
-  # NOTE: This will enable public access to the opened port
-  # config.vm.network "forwarded_port", guest: 80, host: 8080
+    server.vm.provider 'libvirt' do |kvm|
+      kvm.cpus = 1
+      kvm.memory = 1024
+      kvm.qemu_use_agent = true
+    end
 
-  # Create a forwarded port mapping which allows access to a specific port
-  # within the machine from a port on the host machine and only allow access
-  # via 127.0.0.1 to disable public access
-  # config.vm.network "forwarded_port", guest: 80, host: 8080, host_ip: "127.0.0.1"
+    server.vm.provision 'shell', path: './scripts/server.sh',
+                        env: { 'K3S_TOKEN' => k3s_token.to_s }
+  end
 
-  # Create a private network, which allows host-only access to the machine
-  # using a specific IP.
-  # config.vm.network "private_network", ip: "192.168.33.10"
+  config.vm.define 'ebennixSW' do |worker|
+    worker.vm.hostname = 'ebennixSW'
 
-  # Create a public network, which generally matched to bridged network.
-  # Bridged networks make the machine appear as another physical device on
-  # your network.
-  # config.vm.network "public_network"
+    worker.vm.network 'private_network', ip: '192.168.56.111'
 
-  ### VOLUME DOCS:
-  # Share an additional folder to the guest VM. The first argument is
-  # the path on the host to the actual folder. The second argument is
-  # the path on the guest to mount the folder. And the optional third
-  # argument is a set of non-required options.
-  # config.vm.synced_folder "../data", "/vagrant_data"
+    worker.vm.provider 'libvirt' do |kvm|
+      kvm.cpus = 1
+      kvm.memory = 1024
+      kvm.qemu_use_agent = true
+    end
 
-  # Disable the default share of the current code directory. Doing this
-  # provides improved isolation between the vagrant box and your host
-  # by making sure your Vagrantfile isn't accessible to the vagrant box.
-  # If you use this you may want to enable additional shared subfolders as
-  # shown above.
-  # config.vm.synced_folder ".", "/vagrant", disabled: true
+    worker.vm.provision 'shell', path: './scripts/worker.sh',
+                         env: { 'K3S_TOKEN' => k3s_token.to_s }
+  end
 end

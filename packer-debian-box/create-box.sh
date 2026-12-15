@@ -41,6 +41,7 @@ vagrant plugin list 2>/dev/null | grep -q '^vagrant-libvirt ' \
 [[ -d ./http ]]                || die "preseed directory not found: ./http"
 [[ -f ./http/preseed.cfg ]]    || die "preseed file not found: ./http/preseed.cfg"
 [[ -f ./files/vagrant.pub ]]   || die "vagrant public key not found: ./files/vagrant.pub"
+[[ -f ./files/resolv.conf ]]   || die "resolver config not found: ./files/resolv.conf"
 [[ -f ./scripts/vagrant.sh ]]  || die "provisioner script not found: ./scripts/vagrant.sh"
 [[ -f ./scripts/cleanup.sh ]]  || die "provisioner script not found: ./scripts/cleanup.sh"
 
@@ -72,3 +73,17 @@ fi
 
 vagrant box add "$BOX_JSON"
 echo "done: '$BOX_NAME' ($BOX_VERSION) added from $BOX_FILE"
+
+# vagrant-libvirt imports the box into libvirt's storage pool the first time a
+# VM uses it and keeps that copy. Replacing the Vagrant box does not replace
+# the imported image, so a rebuilt box is silently ignored by existing VMs.
+if command -v virsh >/dev/null 2>&1; then
+  stale=$(virsh -c qemu:///system vol-list default --details 2>/dev/null \
+    | awk -v prefix="${BOX_NAME}_vagrant_box_image_" 'index($1, prefix) == 1 { print $1 }')
+  if [ -n "$stale" ]; then
+    echo "warning: stale libvirt pool image(s) still shadow this box:" >&2
+    printf '  %s\n' $stale >&2
+    echo "remove them (and the VMs cloned from them) to boot the new build:" >&2
+    echo "  virsh -c qemu:///system vol-delete --pool default <name>" >&2
+  fi
+fi

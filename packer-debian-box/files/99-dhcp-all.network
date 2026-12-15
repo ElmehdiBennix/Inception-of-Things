@@ -1,5 +1,5 @@
 [Match]
-Name=enp*s* ; ens* ; eno* ; eth*
+Name=enp*s* ens* eno* eth*
 
 [Network]
 DHCP=yes

@@ -1,6 +1,25 @@
+# Vagrant state and box artifacts
 .vagrant/
 **/*.box
 output-*/
 packer_cache/
 crash.log
 *.log
+
+# Secrets. `.env` is committed only in sops-encrypted form (see .env.template);
+# never replace it with a plaintext copy. Private keys stay outside the repo.
+.env.local
+.env.*.local
+*.age
+*.agekey
+keys.txt
+*.pem
+*.key
+
+# Tool caches and editor leftovers
+.ruff_cache/
+__pycache__/
+*.py[cod]
+.DS_Store
+*.swp
+*~

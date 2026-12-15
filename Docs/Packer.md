@@ -62,11 +62,12 @@ parallel.
 - `packer` block pins `required_version` and **exact** plugin versions
   (`qemu = 1.1.8`, `vagrant = 1.1.7`). Packer has no dependency lock file, so
   `>=` would resolve to whatever is newest on the build host.
-- Variables pin the ISO (`13.8.0`) and its SHA-256 checksum. `iso_urls` lists the
-  normal `debian-cd` URL first and the `cdimage/archive` URL second, because
-  Debian removes old point releases once a newer one ships.
+- Variables pin the ISO (`13.8.0`) and its SHA-256 checksum. `image_url` uses
+  Debian's `debian-cd/13.8.0/...` endpoint; the older `cdimage/archive` path in
+  this repo returned 404, so use the `debian-cd` path for this release.
 - `source "qemu" "debian13"` defines the VM: KVM acceleration, `qcow2` output,
-  2 vCPU / 2048 MB RAM / 5000 MB disk, plus disk tuning (`cpu_model = "host"`,
+  2 vCPU / 2048 MB RAM / 5000 MB disk for the build VM (the Part 1 VMs are
+  smaller), plus disk tuning (`cpu_model = "host"`,
   `disk_cache = "unsafe"`, `disk_discard` / `disk_detect_zeroes = "unmap"`,
   `disk_compression = true`) to keep the box small and fast.
 - `http_directory = "http"` serves that folder over Packer's built-in HTTP
@@ -82,18 +83,34 @@ parallel.
 The preseed answers every installer question: locale and keymap, network,
 mirror, UTC timezone, the `vagrant` user (root login disabled, sudo installed,
 weak password explicitly allowed), simple non-LVM partitioning on `/dev/vda`,
-`standard` + `ssh-server` tasks, extra packages (`sudo curl wget`), and GRUB.
+`standard` + `ssh-server` tasks, extra packages (`sudo curl wget
+qemu-guest-agent`), and GRUB.
 
 It also keeps the box stable and minimal: `pkgsel/install-language-support`
 is off, `pkgsel/update-policy` is `none` so `unattended-upgrades` does not mutate
 the box on first boot, and a `late_command` grants passwordless sudo to
-`vagrant`. The installer reboots on its own when finished.
+`vagrant` and stops the installed system's dhcpcd from managing
+`/etc/resolv.conf`. The installer reboots on its own when finished.
+
+The `vagrant` / `vagrant` login and the vendored insecure key are the standard
+public credentials of a Vagrant box, not repository secrets. The only real
+secret in this project is the K3s token in `.env` (see
+[`Part_1.md`](Part_1.md#secrets)).
 
 ### 3. Provisioners and packaging
 
 - A `file` provisioner uploads the **vendored** `files/vagrant.pub` to
   `/tmp/vagrant.pub`, so provisioning needs no network access and never has to
   disable TLS verification.
+- `files/99-dhcp-all.network` makes systemd-networkd DHCP any NIC, including the
+  libvirt `ens6`/`ens7` names; `files/resolv.conf` is installed as a static
+  `/etc/resolv.conf` pointing at the libvirt gateway, because the box ships
+  neither systemd-resolved nor resolvconf and DHCP therefore never fills in the
+  resolver (the guest would boot with an address but resolve no name). The build
+  VM itself gets its address from ifupdown, whose dhcpcd rewrites
+  `/etc/resolv.conf` and restores its own copy on exit, which would undo the
+  static file after packaging; the preseed's `late_command` therefore adds
+  `nohook resolv.conf` to `/etc/dhcpcd.conf` before the installed system boots.
 - `scripts/vagrant.sh` (`set -eux`) installs that key as
   `~vagrant/.ssh/authorized_keys` with mode `600`, so a build fails loudly if any
   step does instead of producing a box you cannot log into.
@@ -101,6 +118,12 @@ the box on first boot, and a `late_command` grants passwordless sudo to
   and `clean`, remove `/var/lib/apt/lists`, truncate logs, blank `/etc/machine-id`
   (so every clone gets a unique machine ID), drop the systemd random seed, clear
   `/tmp` and shell history, then `fstrim`.
+- `qemu-guest-agent` is installed by the preseed and the build links its static
+  unit into `multi-user.target.wants` (Debian's `[Install]` section is empty, so
+  `systemctl enable` is a no-op). Debian's udev rule also starts it when the
+  `org.qemu.guest_agent.0` virtio channel appears; the Packer VM has no channel,
+  so the service only runs under libvirt
+  (`qemu_use_agent = true` in `p1/Vagrantfile`).
 - The `vagrant` post-processor sets `provider_override = "libvirt"` and writes
   `debian13-libvirt.box`, ready to be registered with Vagrant.
 
@@ -122,21 +145,26 @@ packer fmt -check -diff ./debian.libvirt.pkr.hcl  # formatting gate
 packer init     ./debian.libvirt.pkr.hcl          # download pinned plugins
 packer validate ./debian.libvirt.pkr.hcl          # syntax / config check
 packer build    ./debian.libvirt.pkr.hcl          # build the box
-vagrant box add debian13-official ./debian13-libvirt.box \
-  --provider libvirt --box-version 13.8.0
+vagrant box add debian13-libvirt.json             # metadata: provider + version
 ```
 
 It removes a leftover `output-debian13-libvirt-box/` from an earlier failed run
 (Packer refuses to reuse a non-empty output directory) and replaces an existing
 box registration, so re-running it is safe.
 
+One trap: vagrant-libvirt imports the box into libvirt's storage pool the first
+time a VM uses it and keeps that copy. Replacing the Vagrant box does not touch
+it, so after a rebuild the old image keeps booting until the VMs and the stale
+pool volume (`debian13-libvirt_vagrant_box_image_13.8.0_box_0.img`) are gone.
+`create-box.sh` warns when such a volume still exists.
+
 Requirements: `packer`, `vagrant` with `vagrant-libvirt`, QEMU with KVM access.
 The build opens a GUI window (`headless = false`); set it to `true` on a headless
-host or CI. After it finishes, `vagrant box list` shows `debian13-official
-(13.8.0)`, and a Vagrantfile can use it with:
+host or CI. After it finishes, `vagrant box list` shows `debian13-libvirt
+(libvirt, 13.8.0)`, and a Vagrantfile can use it with:
 
 ```ruby
-config.vm.box         = 'debian13-official'
+config.vm.box         = 'debian13-libvirt'
 config.vm.box_version = '13.8.0'
 ```
 
@@ -148,7 +176,7 @@ hands-off, and the provisioners leave a small, clean box that any Vagrantfile in
 the project can consume. Rebuilding is just re-running the script; changing the
 base image means bumping the ISO URL, archive URL and checksum.
 
-## Refrances:
+## References:
 
 - Official Packer documentation: templates, builders, provisioners, post-processors. https://developer.hashicorp.com/packer/docs
 

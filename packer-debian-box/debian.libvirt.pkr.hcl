@@ -14,10 +14,10 @@ packer {
   }
 }
 
-# Debian removes old point releases from /debian-cd/ once a newer one ships we will use the archive image for the job.
-variable "image_archive_url" {
+# The versioned debian-cd endpoint redirects to an available mirror for this ISO.
+variable "image_url" {
   type    = string
-  default = "https://cdimage.debian.org/mirror/cdimage/archive/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
+  default = "https://cdimage.debian.org/debian-cd/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
 }
 
 variable "image_checksum" {
@@ -30,7 +30,7 @@ source "qemu" "debian13" {
   format      = "qcow2"
   headless    = false
 
-  iso_urls     = [var.image_archive_url]
+  iso_urls     = [var.image_url]
   iso_checksum = var.image_checksum
 
   cpus               = 2
@@ -77,10 +77,30 @@ build {
     destination = "/tmp/99-dhcp-all.network"
   }
 
+  # systemd-networkd has no resolver integration in this box (no
+  # systemd-resolved, no resolvconf), so DHCP never writes /etc/resolv.conf.
+  # Without this, the guest gets an address but resolves no name.
+  provisioner "file" {
+    source      = "files/resolv.conf"
+    destination = "/tmp/resolv.conf"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo mv /tmp/99-dhcp-all.network /etc/systemd/network/99-dhcp-all.network",
+      "sudo install -m 0644 /tmp/resolv.conf /etc/resolv.conf",
       "sudo systemctl enable systemd-networkd",
+    ]
+  }
+
+  # qemu-guest-agent comes from the preseed (pkgsel/include). Debian ships it
+  # as a static unit (its [Install] section is empty), started by the udev rule
+  # for the org.qemu.guest_agent.0 virtio channel; `systemctl enable` is a
+  # no-op for it, so link it into multi-user.target explicitly.
+  provisioner "shell" {
+    inline = [
+      "sudo mkdir -p /etc/systemd/system/multi-user.target.wants",
+      "sudo ln -sf /usr/lib/systemd/system/qemu-guest-agent.service /etc/systemd/system/multi-user.target.wants/qemu-guest-agent.service",
     ]
   }
 
