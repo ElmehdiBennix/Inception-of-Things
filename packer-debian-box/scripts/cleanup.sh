@@ -23,7 +23,6 @@ rm -rf /etc/network/interfaces.d
 # systemd-resolved gets DHCP DNS from systemd-networkd over D-Bus; point
 # /etc/resolv.conf at the stub resolver instead of a hard-coded gateway.
 systemctl enable systemd-resolved.service
-systemctl start systemd-resolved.service
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 # Root already has no password (root login was disabled in the preseed).
@@ -34,7 +33,6 @@ PermitRootLogin no
 X11Forwarding no
 EOF
 sshd -t
-systemctl reload ssh
 
 # Truncate logs so the box does not ship build-time noise. journald keeps its
 # binary journal outside those files, so stop it and remove the build
@@ -74,16 +72,12 @@ rm -f /var/lib/systemd/random-seed
 # Drop the build hostname entry; Vagrant adds the VM's own entry on first boot.
 sed -i '/^127\.0\.1\.1[[:space:]]/d' /etc/hosts
 
-# Do not make every apt update download source indexes in a runtime box.
-sed -i '/^deb-src[[:space:]]/d' /etc/apt/sources.list
-
 # Leave a package manifest in the image for provenance.
 dpkg-query -W -f='${Package} ${Version}\n' | sort > /var/lib/box-packages.txt
 
 # Clear temporary files and shell history.
 rm -rf /tmp/* /var/tmp/*
 rm -f /home/vagrant/.bash_history /root/.bash_history
-rm -f /home/vagrant/.wget-hsts /root/.wget-hsts
 rm -f /home/vagrant/.sudo_as_admin_successful
 
 # Return freed blocks to the host (pairs with disk_discard = "unmap").

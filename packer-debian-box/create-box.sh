@@ -14,7 +14,7 @@ BOX_FILE="./debian13-libvirt.box"
 BOX_JSON="debian13-libvirt.json"
 
 BOX_NAME="debian13-libvirt"
-BOX_VERSION="13.8.0.20261217"
+BOX_VERSION="13.8.0.20261217.1"
 BOX_PROVIDER="libvirt"
 
 OUTPUT_DIR="output-debian13-libvirt-box"

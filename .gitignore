@@ -17,10 +17,7 @@ keys.txt
 *.pem
 *.key
 
-# Tool caches and editor leftovers
-.ruff_cache/
-__pycache__/
-*.py[cod]
+# Editor leftovers
 .DS_Store
 *.swp
 *~

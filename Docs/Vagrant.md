@@ -56,11 +56,11 @@ the other).
 ### 1. Box and provider (`p1/Vagrantfile`)
 
 - `config.vm.box` and `config.vm.box_version` pin the custom `debian13-libvirt`
-  box to `13.8.0.20261217`; `box_check_update = false` stops Vagrant from looking for a
-  newer box online. The box is not downloaded from a registry: it is built with
-  Packer from [`packer-debian-box/`](../packer-debian-box) and registered by
-  `make packer-box`, which is the "box you build yourself" option the assignment
-  allows (the Vagrantfile header names that origin).
+  box to `13.8.0.20261217.1`; `box_check_update = false` stops Vagrant from
+  looking for a newer box online. The box is not downloaded from a registry: it
+  is built with Packer from [`packer-debian-box/`](../packer-debian-box) and
+  registered by `make packer-box`, which is the "box you build yourself" option
+  the assignment allows (the Vagrantfile header names that origin).
 - The box only exists for **libvirt**, so start with
   `vagrant up --provider libvirt` (Vagrant's default provider is VirtualBox).
 - `config.vm.provider 'libvirt'` exposes libvirt-specific settings: `cpus = 1`
@@ -125,7 +125,7 @@ make packer-box                   # build + register the box (once)
 make up                           # create and provision both VMs
 
 cd p1
-vagrant box list                  # expect debian13-libvirt (libvirt, 13.8.0.20261217)
+vagrant box list                  # expect debian13-libvirt (libvirt, 13.8.0.20261217.1)
 vagrant status                    # ebennixS + ebennixSW, running
 vagrant ssh ebennixS              # kubectl get nodes
 vagrant ssh ebennixSW             # systemctl is-active k3s-agent

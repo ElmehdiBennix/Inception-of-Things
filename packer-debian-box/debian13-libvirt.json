@@ -2,7 +2,7 @@
   "name": "debian13-libvirt",
   "versions": [
     {
-      "version": "13.8.0.20261217",
+      "version": "13.8.0.20261217.1",
       "providers": [
         {
           "name": "libvirt",

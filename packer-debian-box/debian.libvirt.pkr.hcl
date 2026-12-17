@@ -91,17 +91,6 @@ build {
     ]
   }
 
-  # qemu-guest-agent comes from the preseed (pkgsel/include). Debian ships it
-  # as a static unit (its [Install] section is empty), started by the udev rule
-  # for the org.qemu.guest_agent.0 virtio channel; `systemctl enable` is a
-  # no-op for it, so link it into multi-user.target explicitly.
-  provisioner "shell" {
-    inline = [
-      "sudo mkdir -p /etc/systemd/system/multi-user.target.wants",
-      "sudo ln -sf /usr/lib/systemd/system/qemu-guest-agent.service /etc/systemd/system/multi-user.target.wants/qemu-guest-agent.service",
-    ]
-  }
-
   provisioner "shell" {
     script = "scripts/vagrant.sh"
   }
