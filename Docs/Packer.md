@@ -83,17 +83,16 @@ parallel.
 The preseed answers every installer question: locale and keymap, network,
 mirror, UTC timezone, the `vagrant` user (root login disabled, sudo installed,
 weak password explicitly allowed), simple non-LVM partitioning on `/dev/vda`,
-`standard` + `ssh-server` tasks, extra packages (`sudo curl wget
-qemu-guest-agent`), and GRUB.
+`standard` + `ssh-server` tasks, extra packages (`sudo`, `curl`, `wget`,
+`qemu-guest-agent`, `systemd-resolved`, `rsync`, `nfs-common`), and GRUB.
 
 It also keeps the box stable and minimal: `pkgsel/install-language-support`
 is off, `pkgsel/update-policy` is `none` so `unattended-upgrades` does not mutate
 the box on first boot, and a `late_command` grants passwordless sudo to
-`vagrant`. The package set also includes `systemd-resolved` (DNS), `rsync` and
-`nfs-common` (Vagrant synced folders); `nohook resolv.conf` in
-`/etc/dhcpcd.conf` only protects the build VM's installer-time ifupdown, since
-the final image uses `systemd-resolved`. The installer reboots on its own when
-finished.
+`vagrant`. `systemd-resolved` supplies DNS, `rsync` and `nfs-common` support
+Vagrant synced folders, and `nohook resolv.conf` in `/etc/dhcpcd.conf` only
+protects the build VM's installer-time ifupdown, since the final image uses
+`systemd-resolved`. The installer reboots on its own when finished.
 
 The `vagrant` / `vagrant` login and the vendored insecure key are the standard
 public credentials of a Vagrant box, not repository secrets. The box is a

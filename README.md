@@ -51,10 +51,10 @@ Requirements:
 - `sops` and `age`, to encrypt/decrypt `.env`.
 
 ```bash
-# 1. Secrets: copy the template, set K3S_TOKEN, encrypt (see .env.template)
-cp .env.template .env
-$EDITOR .env
-make secrets-encrypt
+# 1. Secrets: .env is committed encrypted. With the age key, edit the token
+#    with `make secrets`; without it, replace the recipient and encrypt a new
+#    .env as described in .env.template.
+make secrets
 
 # 2. Build and register the Debian 13 box (once)
 make packer-box

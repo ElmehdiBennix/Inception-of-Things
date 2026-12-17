@@ -79,16 +79,14 @@ written to a tracked file. `vagrant destroy`, `ssh`, `status` and similar
 commands do not need the key.
 
 ```bash
-cp .env.template .env
-$EDITOR .env                    # set K3S_TOKEN (openssl rand -hex 16)
-make secrets-encrypt            # sops --encrypt --in-place .env
-make secrets                    # later edits, re-encrypts on save
+make secrets                    # edit K3S_TOKEN (re-encrypts on save)
 make secrets-check              # before committing
 ```
 
-A plaintext `.env` is accepted locally by the Vagrantfile, but do not commit it.
-[`.env.template`](../.env.template) documents the age key setup and how to use a
-different recipient.
+Without the repository's age key, [`.env.template`](../.env.template) documents
+how to replace the recipient and encrypt a fresh file (`cp .env.template .env`,
+set `K3S_TOKEN`, `make secrets-encrypt`). A plaintext `.env` is accepted locally
+by the Vagrantfile, but do not commit it.
 
 ## Provisioning order
 

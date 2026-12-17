@@ -119,8 +119,8 @@ the other).
 
 ```bash
 # from the repository root
-cp .env.template .env             # set K3S_TOKEN (openssl rand -hex 16)
-make secrets-encrypt              # sops --encrypt --in-place .env
+make secrets                      # edit the encrypted .env (see .env.template
+                                  # if you need your own age key)
 make packer-box                   # build + register the box (once)
 make up                           # create and provision both VMs
 
