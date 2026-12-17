@@ -21,7 +21,9 @@ subject but do not have code in this repository yet.
   (not implemented yet).
 
 Supporting material: a custom Debian 13 libvirt box built with Packer, so the
-VMs do not depend on public Vagrant boxes.
+VMs do not depend on public Vagrant boxes. The box is a development image with
+the standard `vagrant`/`vagrant` SSH credentials (root login disabled); do not
+expose its SSH port to untrusted networks.
 
 ## Repository structure
 

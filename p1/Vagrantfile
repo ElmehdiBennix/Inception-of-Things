@@ -9,7 +9,7 @@
 # allows, and the version pin below only matches the artifact that script adds.
 Vagrant.configure(2) do |config|
   config.vm.box = 'debian13-libvirt'
-  config.vm.box_version = '13.8.0'
+  config.vm.box_version = '13.8.0.20261217'
 
   # We pin our own artifact, so never look for a newer box online.
   config.vm.box_check_update = false

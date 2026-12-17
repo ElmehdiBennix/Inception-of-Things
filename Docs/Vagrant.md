@@ -56,7 +56,7 @@ the other).
 ### 1. Box and provider (`p1/Vagrantfile`)
 
 - `config.vm.box` and `config.vm.box_version` pin the custom `debian13-libvirt`
-  box to `13.8.0`; `box_check_update = false` stops Vagrant from looking for a
+  box to `13.8.0.20261217`; `box_check_update = false` stops Vagrant from looking for a
   newer box online. The box is not downloaded from a registry: it is built with
   Packer from [`packer-debian-box/`](../packer-debian-box) and registered by
   `make packer-box`, which is the "box you build yourself" option the assignment
@@ -91,12 +91,14 @@ the other).
 ### 3. Provisioning
 
 - The default `/vagrant` synced folder is disabled: vagrant-libvirt defaults to
-  NFS, which makes Vagrant `apt install nfs-common` *before* provisioning runs
-  (a chicken-and-egg with the guest resolver) and needs an NFS export on the
-  host. Use `type: '9p'` instead if a shared folder is ever needed.
-- The box ships a static `/etc/resolv.conf` pointing at the libvirt gateway
-  (`packer-debian-box/files/resolv.conf`), so the guest can resolve names and
-  download K3s on first boot; the Vagrantfile does not repeat that setup.
+  NFS, which needs an NFS export on the host (the box ships `nfs-common` and
+  `rsync`, but p1 does not use `/vagrant`). Use `type: '9p'` instead if a shared
+  folder is ever needed.
+- The box uses `systemd-resolved` for DNS: `systemd-networkd` passes the
+  DHCP-supplied resolver to it, and `/etc/resolv.conf` points at the resolved
+  stub. Nothing is hard-coded to libvirt's gateway, so the guest can resolve
+  names and download K3s on first boot; the Vagrantfile does not repeat that
+  setup.
 - Secrets live in the sops-encrypted `.env` at the repository root. When a
   command can provision (`up`, `provision`, `reload --provision`), the
   `Vagrantfile` decrypts it with `sops`, reads `K3S_TOKEN`, and passes it to the
@@ -123,7 +125,7 @@ make packer-box                   # build + register the box (once)
 make up                           # create and provision both VMs
 
 cd p1
-vagrant box list                  # expect debian13-libvirt (libvirt, 13.8.0)
+vagrant box list                  # expect debian13-libvirt (libvirt, 13.8.0.20261217)
 vagrant status                    # ebennixS + ebennixSW, running
 vagrant ssh ebennixS              # kubectl get nodes
 vagrant ssh ebennixSW             # systemctl is-active k3s-agent

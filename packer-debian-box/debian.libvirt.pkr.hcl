@@ -25,10 +25,17 @@ variable "image_checksum" {
   default = "sha256:3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e"
 }
 
+# Default to headless so the build works on CI and remote hosts.
+# Use `packer build -var headless=false` to watch the installer.
+variable "headless" {
+  type    = bool
+  default = true
+}
+
 source "qemu" "debian13" {
   accelerator = "kvm"
   format      = "qcow2"
-  headless    = false
+  headless    = var.headless
 
   iso_urls     = [var.image_url]
   iso_checksum = var.image_checksum
@@ -77,18 +84,9 @@ build {
     destination = "/tmp/99-dhcp-all.network"
   }
 
-  # systemd-networkd has no resolver integration in this box (no
-  # systemd-resolved, no resolvconf), so DHCP never writes /etc/resolv.conf.
-  # Without this, the guest gets an address but resolves no name.
-  provisioner "file" {
-    source      = "files/resolv.conf"
-    destination = "/tmp/resolv.conf"
-  }
-
   provisioner "shell" {
     inline = [
       "sudo mv /tmp/99-dhcp-all.network /etc/systemd/network/99-dhcp-all.network",
-      "sudo install -m 0644 /tmp/resolv.conf /etc/resolv.conf",
       "sudo systemctl enable systemd-networkd",
     ]
   }

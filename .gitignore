@@ -1,6 +1,7 @@
 # Vagrant state and box artifacts
 .vagrant/
 **/*.box
+**/*.box.sha256
 output-*/
 packer_cache/
 crash.log

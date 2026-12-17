@@ -89,13 +89,19 @@ qemu-guest-agent`), and GRUB.
 It also keeps the box stable and minimal: `pkgsel/install-language-support`
 is off, `pkgsel/update-policy` is `none` so `unattended-upgrades` does not mutate
 the box on first boot, and a `late_command` grants passwordless sudo to
-`vagrant` and stops the installed system's dhcpcd from managing
-`/etc/resolv.conf`. The installer reboots on its own when finished.
+`vagrant`. The package set also includes `systemd-resolved` (DNS), `rsync` and
+`nfs-common` (Vagrant synced folders); `nohook resolv.conf` in
+`/etc/dhcpcd.conf` only protects the build VM's installer-time ifupdown, since
+the final image uses `systemd-resolved`. The installer reboots on its own when
+finished.
 
 The `vagrant` / `vagrant` login and the vendored insecure key are the standard
-public credentials of a Vagrant box, not repository secrets. The only real
-secret in this project is the K3s token in `.env` (see
-[`Part_1.md`](Part_1.md#secrets)).
+public credentials of a Vagrant box, not repository secrets. The box is a
+development image, not a hardened server: password SSH remains enabled for
+Vagrant compatibility, while root login and X11 forwarding are disabled and
+root has no password. Root login fails and only the Vagrant key is authorized
+until Vagrant inserts a per-machine key. The only real secret in this project is
+the K3s token in `.env` (see [`Part_1.md`](Part_1.md#secrets)).
 
 ### 3. Provisioners and packaging
 
@@ -103,21 +109,26 @@ secret in this project is the K3s token in `.env` (see
   `/tmp/vagrant.pub`, so provisioning needs no network access and never has to
   disable TLS verification.
 - `files/99-dhcp-all.network` makes systemd-networkd DHCP any NIC, including the
-  libvirt `ens6`/`ens7` names; `files/resolv.conf` is installed as a static
-  `/etc/resolv.conf` pointing at the libvirt gateway, because the box ships
-  neither systemd-resolved nor resolvconf and DHCP therefore never fills in the
-  resolver (the guest would boot with an address but resolve no name). The build
-  VM itself gets its address from ifupdown, whose dhcpcd rewrites
-  `/etc/resolv.conf` and restores its own copy on exit, which would undo the
-  static file after packaging; the preseed's `late_command` therefore adds
-  `nohook resolv.conf` to `/etc/dhcpcd.conf` before the installed system boots.
+  libvirt `ens6`/`ens7` names. DNS is handled by `systemd-resolved` (installed
+  by the preseed): systemd-networkd passes the DHCP-supplied DNS server to it
+  over D-Bus, and cleanup points `/etc/resolv.conf` at
+  `/run/systemd/resolve/stub-resolv.conf`. Nothing is hard-coded to libvirt's
+  gateway, so the box works on any network. The factory `nohook resolv.conf`
+  line only protects the build VM's installer-time ifupdown from overwriting
+  `/etc/resolv.conf` before cleanup.
 - `scripts/vagrant.sh` (`set -eux`) installs that key as
   `~vagrant/.ssh/authorized_keys` with mode `600`, so a build fails loudly if any
   step does instead of producing a box you cannot log into.
-- `scripts/cleanup.sh` runs as root and shrinks/resets the image: `apt autoremove`
-  and `clean`, remove `/var/lib/apt/lists`, truncate logs, blank `/etc/machine-id`
-  (so every clone gets a unique machine ID), drop the systemd random seed, clear
-  `/tmp` and shell history, then `fstrim`.
+- `scripts/cleanup.sh` runs as root and resets the image for distribution:
+  disables ifupdown and removes its `ens3` config; enables `systemd-resolved`
+  and links `/etc/resolv.conf`; hardens SSH (`PermitRootLogin no`,
+  `X11Forwarding no`); removes the build journal, `/var/log/installer`, apt
+  caches/lists, `deb-src`, shell history and `/tmp`; deletes
+  `/etc/ssh/ssh_host_*`, installs an enabled `ssh-host-keys.service` to
+  regenerate them before `ssh.service` on first boot, deletes `/var/lib/dhcpcd`,
+  the systemd random seed and truncates `/etc/machine-id` so every clone
+  generates its own identities; writes `/var/lib/box-packages.txt` for
+  provenance; then `fstrim`s.
 - `qemu-guest-agent` is installed by the preseed and the build links its static
   unit into `multi-user.target.wants` (Debian's `[Install]` section is empty, so
   `systemctl enable` is a no-op). Debian's udev rule also starts it when the
@@ -149,23 +160,35 @@ vagrant box add debian13-libvirt.json             # metadata: provider + version
 ```
 
 It removes a leftover `output-debian13-libvirt-box/` from an earlier failed run
-(Packer refuses to reuse a non-empty output directory) and replaces an existing
-box registration, so re-running it is safe.
+(Packer refuses to reuse a non-empty output directory), writes
+`debian13-libvirt.box.sha256` next to the artifact, and replaces an existing box
+registration, so re-running it is safe. The box version is dated
+(`13.8.0.20261217` = Debian 13.8.0 built on 2026-12-17); bump it when the base
+ISO or package set changes, since `pkgsel/upgrade full-upgrade` floats within the
+point release.
+
+After registering the box, the script runs a two-clone smoke test: both clones
+must have different SSH host keys and machine-ids, `qemu-guest-agent`,
+`systemd-resolved` and `systemd-networkd` must be active, DNS must resolve, and
+`/etc/resolv.conf` must be the resolved symlink. Set `SKIP_SMOKE_TEST=1` to skip
+it. The test is what catches per-instance state leaking into the image.
 
 One trap: vagrant-libvirt imports the box into libvirt's storage pool the first
 time a VM uses it and keeps that copy. Replacing the Vagrant box does not touch
 it, so after a rebuild the old image keeps booting until the VMs and the stale
-pool volume (`debian13-libvirt_vagrant_box_image_13.8.0_box_0.img`) are gone.
-`create-box.sh` warns when such a volume still exists.
+pool volume (`debian13-libvirt_vagrant_box_image_13.8.0.20261217_box_0.img`) are
+gone. `create-box.sh` checks for this before building and refuses to build
+(unless `SKIP_SMOKE_TEST=1`) while one exists.
 
 Requirements: `packer`, `vagrant` with `vagrant-libvirt`, QEMU with KVM access.
-The build opens a GUI window (`headless = false`); set it to `true` on a headless
-host or CI. After it finishes, `vagrant box list` shows `debian13-libvirt
-(libvirt, 13.8.0)`, and a Vagrantfile can use it with:
+The build is headless by default (`headless = true`); pass
+`packer build -var headless=false ./debian.libvirt.pkr.hcl` to watch the
+installer. After it finishes, `vagrant box list` shows `debian13-libvirt
+(libvirt, 13.8.0.20261217)`, and a Vagrantfile can use it with:
 
 ```ruby
 config.vm.box         = 'debian13-libvirt'
-config.vm.box_version = '13.8.0'
+config.vm.box_version = '13.8.0.20261217'
 ```
 
 ## Conclusion:
