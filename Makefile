@@ -2,17 +2,24 @@ SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
 VAGRANT ?= vagrant
-VAGRANT_DIR ?= p1
+PART ?= p1
 VM ?= ebennixS
 BOX_NAME ?= debian13-libvirt
 BOX_PROVIDER ?= libvirt
 ENV_FILE ?= .env
 SOPS ?= sops
 
-.PHONY: help packer-box build remove provision ssh up suspend resume halt destroy host-ufw secrets secrets-encrypt secrets-check
+.PHONY: help check-part packer-box build remove provision ssh status up suspend resume halt destroy host-ufw secrets secrets-encrypt secrets-check
 
 help:
 	@printf '%s\n' \
+	  'Parts (PART=p1|p2|p3|bonus, default: $(PART)):' \
+	  '  make PART=p2 up          Create/start the selected part with libvirt' \
+	  '  make PART=p2 provision   Re-run provisioning on the selected part' \
+	  '  make PART=p2 ssh         SSH to one VM (VM=$(VM))' \
+	  '  make PART=p2 status      Show Vagrant status for the selected part' \
+	  '  make PART=p2 suspend|resume|halt' \
+	  '  make PART=p2 destroy     Destroy the selected part and its disks' \
 	  'Packer box:' \
 	  '  make packer-box [build]  Build and register the custom Debian box' \
 	  '  make packer-box remove   Remove the registered box (does not destroy VMs)' \
@@ -21,14 +28,18 @@ help:
 	  '  make secrets             Edit the encrypted .env (re-encrypts on save)' \
 	  '  make secrets-encrypt     Encrypt a plaintext .env in place' \
 	  '  make secrets-check       Fail if .env is not sops-encrypted' \
-	  'Part 1 Vagrant lab (runs in $(VAGRANT_DIR)/):' \
-	  '  make up                  Create/start both VMs with libvirt' \
-	  '  make provision           Re-run provisioning on both VMs' \
-	  '  make ssh [VM=name]       SSH to one VM (default: $(VM))' \
-	  '  make suspend | resume | halt' \
-	  '  make destroy             Destroy both VMs and their disks' \
 	  'Host prerequisites:' \
 	  '  make host-ufw            Allow libvirt guest DHCP/DNS through ufw (sudo)'
+
+check-part:
+	@if [ ! -d "$(PART)" ]; then \
+	  echo "error: part directory '$(PART)' not found (expected p1, p2, p3 or bonus)" >&2; \
+	  exit 1; \
+	fi
+	@if [ ! -f "$(PART)/Vagrantfile" ]; then \
+	  echo "error: '$(PART)/Vagrantfile' not found" >&2; \
+	  exit 1; \
+	fi
 
 # Preserve the existing `make packer-box build` spelling, while allowing the
 # shorter `make packer-box` form. `build` is also available on its own.
@@ -57,26 +68,31 @@ secrets-check:
 	  || { echo "error: $(ENV_FILE) is not sops-encrypted" >&2; exit 1; }
 	@echo "$(ENV_FILE) is sops-encrypted"
 
-provision:
-	cd "$(VAGRANT_DIR)" && $(VAGRANT) provision
+# Part lifecycle. Each part is a standalone Vagrant environment; select it with
+# PART=p2 (or p3/bonus once implemented). The default stays p1.
+provision: check-part
+	cd "$(PART)" && $(VAGRANT) provision
 
-ssh:
-	cd "$(VAGRANT_DIR)" && $(VAGRANT) ssh "$(VM)"
+ssh: check-part
+	cd "$(PART)" && $(VAGRANT) ssh "$(VM)"
 
-up:
-	cd "$(VAGRANT_DIR)" && $(VAGRANT) up --provider libvirt
+status: check-part
+	cd "$(PART)" && $(VAGRANT) status
 
-suspend:
-	cd "$(VAGRANT_DIR)" && $(VAGRANT) suspend
+up: check-part
+	cd "$(PART)" && $(VAGRANT) up --provider libvirt
 
-resume:
-	cd "$(VAGRANT_DIR)" && $(VAGRANT) resume
+suspend: check-part
+	cd "$(PART)" && $(VAGRANT) suspend
 
-halt:
-	cd "$(VAGRANT_DIR)" && $(VAGRANT) halt
+resume: check-part
+	cd "$(PART)" && $(VAGRANT) resume
 
-destroy:
-	cd "$(VAGRANT_DIR)" && $(VAGRANT) destroy -f
+halt: check-part
+	cd "$(PART)" && $(VAGRANT) halt
+
+destroy: check-part
+	cd "$(PART)" && $(VAGRANT) destroy -f
 
 # libvirt's dnsmasq runs on the bridge; ufw's default DROP input policy silently
 # eats guest DHCP/DNS, which leaves VMs without an IP and breaks `vagrant ssh`.

@@ -11,6 +11,79 @@ builder installs Debian unattended (via preseed), provisioners install the
 Vagrant insecure SSH key and shrink the image, and the `vagrant` post-processor
 packages the result as `debian13-libvirt.box`.
 
+## How the pipeline maps to the files
+
+| Step | File |
+| --- | --- |
+| Build definition (ISO, VM size, provisioners) | `debian.libvirt.pkr.hcl` |
+| Unattended installer answers | `http/preseed.cfg` |
+| DHCP for every guest NIC | `files/99-dhcp-all.network` |
+| Vagrant public key | `files/vagrant.pub` |
+| Key installation | `scripts/vagrant.sh` |
+| Image cleanup and identity reset | `scripts/cleanup.sh` |
+| Box metadata (provider, version) | `debian13-libvirt.json` |
+| Orchestration, registration, smoke test | `create-box.sh` |
+
+## Background: the terms this page uses
+
+**Machine image and artifact.** An image is a disk with an OS already installed.
+Packer's output is an **artifact** — here a `.box` file — that other tools can
+clone without reinstalling anything.
+
+**QEMU, KVM and libvirt.** QEMU emulates a PC (CPU, disks, network); KVM is the
+Linux kernel module that lets QEMU run guest code natively; libvirt is the
+management daemon and API around QEMU. Packer's `qemu` builder drives QEMU
+directly, while Vagrant reaches it through libvirt. Both end up with a `qcow2`
+disk.
+
+**ISO and netinst.** An ISO is a CD image. The Debian **netinst** ISO contains
+the installer and a minimal system, then downloads packages from a mirror; it is
+smaller than a full DVD image, which is why the preseed has to configure a
+mirror.
+
+**Preseed and debian-installer.** The Debian installer normally asks questions
+(language, disk, user, packages). A **preseed** file answers them in advance, so
+the install runs without a human; the `auto=true priority=critical` kernel
+arguments tell the installer to read that file.
+
+**qcow2.** QEMU's copy-on-write disk format: sparse (unused blocks are not
+stored) and compressible, which keeps the box small.
+
+**HCL.** HashiCorp Configuration Language, the `.pkr.hcl` syntax: blocks
+(`packer`, `source`, `build`) with arguments, similar to Terraform.
+
+**Builder, provisioner, post-processor, communicator.** A **builder** creates a
+machine and its disk (`qemu` here). A **provisioner** runs commands inside the
+machine while it exists (`file`, `shell`). A **post-processor** transforms the
+artifact after the build (`vagrant`, which wraps the disk into a box). The
+**communicator** is how Packer reaches the guest — SSH here — so the
+provisioners are just shell commands over SSH.
+
+**Plugin and `packer init`.** Packer's core is a coordinator; builders and
+post-processors are plugins downloaded per template and pinned in the `packer`
+block. `packer init` fetches exactly those versions, `packer fmt` keeps the HCL
+canonically formatted, `packer validate` checks the configuration without
+booting, and `packer build` runs it.
+
+**Vagrant box anatomy.** A `.box` is a tar archive containing `metadata.json`
+(provider and version), the disk image and a `Vagrantfile` fragment. Vagrant
+reads the metadata, copies the disk and boots it. The `vagrant` post-processor
+builds this structure, and `vagrant box add debian13-libvirt.json` registers it
+under a name and version.
+
+**Checksum.** A SHA-256 hash of the ISO. Packer verifies the download against
+it, so a truncated or tampered image fails the build instead of producing a
+broken box.
+
+**Machine identity.** `/etc/machine-id`, the SSH host keys and the DHCP leases
+must be unique per clone. If they are baked into the image, every VM shares
+them; the cleanup script deletes them so each clone generates its own, and the
+smoke test checks that two clones differ.
+
+**Smoke test.** An automated check after the build that boots a clone and
+verifies what a static check cannot: SSH login, the guest agent, DNS, and a
+unique identity.
+
 ## How it works:
 
 Packer's core is a thin orchestrator; the actual work is done by plugins
@@ -101,8 +174,9 @@ public credentials of a Vagrant box, not repository secrets. The box is a
 development image, not a hardened server: password SSH remains enabled for
 Vagrant compatibility, while root login and X11 forwarding are disabled and
 root has no password. Root login fails and only the Vagrant key is authorized
-until Vagrant inserts a per-machine key. The only real secret in this project is
-the K3s token in `.env` (see [`Part_1.md`](Part_1.md#secrets)).
+until the Vagrant inserts a per-machine key. The only real secret in this project
+is the K3s token in `.env` (or the local `.env.local` override; see
+[`Part_1.md`](Part_1.md#secrets)).
 
 ### 3. Provisioners and packaging
 

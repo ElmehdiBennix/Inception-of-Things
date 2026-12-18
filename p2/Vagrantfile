@@ -1,0 +1,104 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+
+# Part 2: one Debian 13 VM running K3s server mode and three web applications
+# behind a single Ingress, each selected by the request's Host header.
+#
+# The box is built from this repository with Packer (packer-debian-box/, Debian 13
+# netinst) and registered locally by `make packer-box`. Nothing comes from the
+# public registry: that is the "box you build yourself" option the assignment
+# allows, and the version pin below only matches the artifact that script adds.
+Vagrant.configure(2) do |config|
+  config.vm.box = 'debian13-libvirt'
+  config.vm.box_version = '13.8.0.20261217.1'
+
+  # We pin our own artifact, so never look for a newer box online.
+  config.vm.box_check_update = false
+
+  # Part 2 does not use the /vagrant shared folder, and vagrant-libvirt defaults
+  # it to NFS: Vagrant would then install nfs-common in the guest *before*
+  # provisioning runs (and the host would need an NFS export). Use `type: '9p'`
+  # instead if a shared folder is ever needed.
+  config.vm.synced_folder '.', '/vagrant', disabled: true
+
+  # The cluster token comes from the repository root: a plaintext .env.local
+  # (gitignored) wins when present so the lab can run without the sops/age key;
+  # otherwise .env is used and decrypted with sops when it is encrypted.
+  # Only commands that can provision need it: `vagrant destroy` and `ssh` must
+  # keep working when the age key is not available.
+  root_dir = File.expand_path('..', __dir__)
+  env_local = File.join(root_dir, '.env.local')
+  env_file = File.file?(env_local) ? env_local : File.join(root_dir, '.env')
+  needs_token = %w[up provision].include?(ARGV.first) ||
+                (ARGV.first == 'reload' && ARGV.include?('--provision'))
+
+  k3s_token = nil
+  if needs_token
+    unless File.file?(env_file)
+      abort <<~MSG
+        error: #{env_file} is missing.
+        For a local run, create #{env_local} with K3S_TOKEN=<random token>
+        (it is gitignored). Otherwise copy .env.template to .env, set
+        K3S_TOKEN, and run `make secrets-encrypt`; see .env.template.
+      MSG
+    end
+
+    env_body = File.read(env_file)
+    if env_body.include?('sops_version=')
+      require 'open3'
+      begin
+        env_body, _env_err, env_status = Open3.capture3(
+          'sops', '--decrypt', '--input-type', 'dotenv', '--output-type', 'dotenv', env_file
+        )
+      rescue Errno::ENOENT
+        abort 'error: sops is required to decrypt .env; see .env.template'
+      end
+      unless env_status.success?
+        abort <<~MSG
+          error: cannot decrypt #{env_file} with sops.
+          Check that the age private key is available (default:
+          ~/.config/sops/age/keys.txt) or replace the recipient in .sops.yaml
+          with your own key; see .env.template. For a local run without the
+          key, create a plaintext .env.local instead.
+        MSG
+      end
+    end
+
+    k3s_token = env_body[/^\s*(?:export\s+)?K3S_TOKEN\s*=\s*(.*?)\s*$/, 1]
+    if k3s_token && k3s_token.length >= 2 &&
+       ['"', "'"].include?(k3s_token[0]) && k3s_token[-1] == k3s_token[0]
+      k3s_token = k3s_token[1..-2]
+    end
+
+    if k3s_token.nil? || k3s_token.empty? || k3s_token == 'replace-me'
+      abort <<~MSG
+        error: K3S_TOKEN is missing from #{env_file}.
+        Copy .env.template to .env, set K3S_TOKEN, and run `make secrets-encrypt`;
+        see .env.template for the sops/age workflow.
+      MSG
+    end
+  end
+
+  config.vm.define 'ebennixS' do |server|
+    server.vm.hostname = 'ebennixS'
+
+    # Dedicated address: Vagrant adds the NIC to the libvirt network and its
+    # Debian guest writes the static address inside the guest
+    # (/etc/systemd/network/50-vagrant-ens7.network) before provisioning.
+    server.vm.network 'private_network', ip: '192.168.56.110'
+
+    server.vm.provider 'libvirt' do |kvm|
+      kvm.cpus = 1
+      kvm.memory = 1024
+      kvm.qemu_use_agent = true
+    end
+
+    # Upload the Kubernetes manifests before applying them: the /vagrant shared
+    # folder is disabled, and the subject keeps configuration files in confs/.
+    server.vm.provision 'file', source: './confs', destination: '/home/vagrant/p2-confs'
+
+    server.vm.provision 'shell', path: './scripts/server.sh',
+                        env: { 'K3S_TOKEN' => k3s_token.to_s }
+    server.vm.provision 'shell', path: './scripts/apps.sh'
+  end
+end

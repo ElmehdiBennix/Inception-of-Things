@@ -7,9 +7,83 @@ single declarative `Vagrantfile`. It separates the machine definition (box,
 CPU/RAM, network, provisioners) from the provider that actually runs it
 (VirtualBox, libvirt, VMware, ...).
 
-In this project Vagrant runs the **Part 1** lab: two Debian 13 VMs on libvirt,
-using the custom box built in [`packer-debian-box/`](../packer-debian-box).
-Those VMs are the K3s server and agent used by the later parts.
+In this project Vagrant runs both labs: **Part 1** (two Debian 13 VMs on
+libvirt, the K3s server and agent) and **Part 2** (one VM running K3s and three
+web applications). Both use the custom box built in
+[`packer-debian-box/`](../packer-debian-box).
+
+## Background: the terms this page uses
+
+**Virtual machine vs container.** A VM has its own kernel and virtual hardware,
+so it boots a full OS. A container shares the host kernel and starts a process.
+Vagrant manages VMs; Kubernetes (Parts 1 and 2) manages containers inside them.
+
+**Hypervisor, QEMU, KVM, libvirt.** A hypervisor runs VMs. On Linux that is QEMU
+plus KVM (the kernel module that makes it fast), managed through libvirt's API.
+A **domain** is libvirt's name for a VM. [Packer.md](Packer.md) presents the
+same terms from the image-building side.
+
+**Provider and plugin.** Vagrant's core is provider-agnostic: `config.vm.provider`
+and `--provider` select a plugin that knows how to create machines. This project
+uses `vagrant-libvirt`; Vagrant's default is VirtualBox, which is not used here
+and would not understand this box.
+
+**Box.** A tarball containing `metadata.json`, a disk image and a `Vagrantfile`
+fragment, built by Packer here. Boxes are provider-specific, so this one only
+works with libvirt. A **version** distinguishes rebuilds of the same box name.
+
+**Vagrantfile.** A Ruby DSL evaluated on every command. `config.vm.define`
+blocks declare machines; global settings are merged with per-machine ones.
+Because it is code, it can read `.env.local` or decrypt `.env` and pass secrets
+to provisioners.
+
+**Machine and state directory.** Vagrant names each VM from its `define` block
+and stores machine IDs, keys and metadata under `.vagrant/`. Later commands find
+the VMs through that directory; deleting it loses the link (the libvirt domains
+may still exist).
+
+**Provisioner.** A step that configures the guest after boot: `shell` runs a
+script, `file` uploads one. Provisioners run once on the first `up` and again on
+`provision`; `privileged` (the default) runs them as root. They must be
+idempotent because they can run repeatedly.
+
+**Communicator.** Vagrant's channel into the guest, SSH for libvirt. It needs an
+address and credentials; the box's insecure key is replaced on first boot with a
+per-machine key.
+
+**Synced folder.** A host directory shared into the guest (NFS, 9p, rsync).
+vagrant-libvirt defaults to NFS, which needs an NFS server on the host, so this
+project disables `/vagrant` and uploads files with provisioners instead.
+
+**Private network, host-only, NAT, DHCP, static.** A `private_network` is a
+host-only network: the host and guests share a subnet that the outside world
+cannot reach. libvirt runs a DHCP/DNS server (dnsmasq) on the bridge, and `ip:`
+asks Vagrant to write a static address into the guest instead of using DHCP. The
+default libvirt network is NATed to the host's uplink, which is how guests reach
+the internet.
+
+**ufw.** The host firewall. Its default DROP policy on input silently discards
+the guests' DHCP/DNS traffic to libvirt's dnsmasq, so a VM boots without an
+address; `make host-ufw` adds the bridge exceptions.
+
+**sops and age.** The tools that keep `K3S_TOKEN` encrypted in `.env`. A
+plaintext `.env.local` (gitignored) takes priority when present; otherwise the
+Vagrantfile decrypts `.env`, only for commands that provision. See
+[`Part_1.md`](Part_1.md#secrets).
+
+### The lifecycle commands
+
+| Command | What it does | Disk |
+| --- | --- | --- |
+| `vagrant up` | create the VMs if missing, boot, provision on first boot | created |
+| `vagrant provision` | re-run the provisioners on a running VM | kept |
+| `vagrant up --provision` | boot and force the provisioners | kept |
+| `vagrant reload --provision` | reboot, then force the provisioners | kept |
+| `vagrant ssh` | open a shell as `vagrant` | kept |
+| `vagrant halt` | graceful shutdown | kept |
+| `vagrant suspend` / `resume` | save/restore the RAM state | kept |
+| `vagrant status` | show each machine's state | kept |
+| `vagrant destroy -f` | delete the VMs and their disks | deleted |
 
 ## How it works:
 
@@ -99,12 +173,13 @@ the other).
   stub. Nothing is hard-coded to libvirt's gateway, so the guest can resolve
   names and download K3s on first boot; the Vagrantfile does not repeat that
   setup.
-- Secrets live in the sops-encrypted `.env` at the repository root. When a
-  command can provision (`up`, `provision`, `reload --provision`), the
-  `Vagrantfile` decrypts it with `sops`, reads `K3S_TOKEN`, and passes it to the
-  role script as a provisioner environment variable. The token is not uploaded
-  to the guest or written to a tracked file. See `.env.template` and
-  [`Part_1.md`](Part_1.md) for the workflow.
+- Secrets live at the repository root: a plaintext, gitignored `.env.local`
+  takes priority; otherwise the sops-encrypted `.env` is used. When a command
+  can provision (`up`, `provision`, `reload --provision`), the `Vagrantfile`
+  reads `.env.local` or decrypts `.env` with `sops`, reads `K3S_TOKEN`, and
+  passes it to the role script as a provisioner environment variable. The token
+  is not uploaded to the guest or written to a tracked file. See `.env.template`
+  and [`Part_1.md`](Part_1.md#secrets) for the workflow.
 - The role script does the real work: `server.sh` installs K3s in `server` mode,
   `worker.sh` does the same in `agent` mode after waiting for
   `https://192.168.56.110:6443`. See [`Part_1.md`](Part_1.md) for the exact flags.
@@ -121,8 +196,11 @@ the other).
 # from the repository root
 make secrets                      # edit the encrypted .env (see .env.template
                                   # if you need your own age key)
+# or, for a local run without the age key (gitignored plaintext override):
+printf 'K3S_TOKEN=%s\n' "$(openssl rand -hex 16)" > .env.local
+chmod 600 .env.local
 make packer-box                   # build + register the box (once)
-make up                           # create and provision both VMs
+make PART=p1 up                   # create and provision both VMs
 
 cd p1
 vagrant box list                  # expect debian13-libvirt (libvirt, 13.8.0.20261217.1)
@@ -134,14 +212,17 @@ vagrant halt                      # graceful shutdown
 vagrant destroy -f                # delete both VMs and their disks
 ```
 
-The same commands exist at the repository root: `make up`,
-`make ssh VM=ebennixSW`, `make provision`, `make destroy`.
+The same commands exist at the repository root: `make PART=p1 up`,
+`make PART=p1 ssh VM=ebennixSW`, `make PART=p1 provision`,
+`make PART=p1 destroy`. `PART` selects the assignment directory (`p1` by
+default; use `PART=p2` for Part 2).
 
 Requirements: `vagrant` with the `vagrant-libvirt` plugin, a running libvirt
 daemon with QEMU/KVM, your user allowed to talk to libvirt (member of the
 `libvirt` group or authorised through polkit), the box built and registered
-(`make packer-box`), and `sops` + `age` with the key needed to decrypt `.env`.
-Without that key, replace the recipient in `.sops.yaml` with your own and
+(`make packer-box`), and either a `.env.local` (plaintext, gitignored) or a
+decryptable `.env` (`sops` + `age` with the key). Without the age key, create
+`.env.local` or replace the recipient in `.sops.yaml` with your own and
 re-encrypt a fresh `.env` (see `.env.template`).
 
 Common gotchas: the wrong provider (the box is libvirt-only); a box version

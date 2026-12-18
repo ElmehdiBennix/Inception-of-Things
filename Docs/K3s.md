@@ -14,6 +14,60 @@ Part 1 runs two roles:
   `https://192.168.56.110:6443`.
 - `ebennixSW` — K3s **agent** (worker), joined to that server.
 
+| Role | systemd unit | Process | Data directory |
+| --- | --- | --- | --- |
+| server | `k3s.service` | `k3s server` | `/var/lib/rancher/k3s/server` |
+| agent | `k3s-agent.service` | `k3s agent` | `/var/lib/rancher/k3s/agent` |
+
+## Background: the terms this page uses
+
+K3s is Kubernetes, so the vocabulary is Kubernetes'. These are the pieces named
+in the rest of the page and in the flags.
+
+**Cluster and node.** A cluster is a set of machines managed as one; each
+machine is a **node**. Clients describe what they want (pods, services) to the
+cluster through an API, and the nodes carry it out.
+
+**Control plane.** The decision-making half:
+
+- **kube-apiserver** — the only component clients talk to; it validates and
+  stores objects, and it is what `kubectl` and the K3s agent connect to on
+  `:6443`.
+- **kube-scheduler** — assigns each new pod to a node with enough room.
+- **kube-controller-manager** — runs the control loops ("3 pods wanted, 2
+  running: create one").
+- **datastore** — where the objects live. Upstream Kubernetes uses etcd; K3s
+  defaults to an embedded SQLite database, enough for a single server.
+
+**Worker side.** Every node runs:
+
+- **kubelet** — the node agent; it watches the API for pods assigned to its node
+  and asks the runtime to start them.
+- **container runtime** — what actually runs containers. K3s embeds
+  **containerd**, reached through the CRI (Container Runtime Interface).
+- **CNI plugin** — gives pods IPs and moves pod traffic between nodes. K3s
+  bundles **flannel**.
+
+**Pod, container, image.** A container is an isolated process started from an
+image; a pod is the smallest schedulable unit and wraps one or more containers
+sharing a network namespace. [Part_2.md](Part_2.md#background-the-terms-this-part-uses)
+explains the objects built on top (Deployment, Service, Ingress).
+
+**kubeconfig and kubectl.** `kubectl` is the CLI for the API. A kubeconfig file
+holds the API URL, certificate and credentials; K3s writes
+`/etc/rancher/k3s/k3s.yaml`, and K3s's `kubectl` always reads that path.
+
+**TLS certificate and SAN.** The API serves HTTPS, and clients verify the
+certificate against the address they connect to. A **SAN** (Subject Alternative
+Name) is an entry in that certificate: `--tls-san=192.168.56.110` adds the
+cluster IP, so `curl https://192.168.56.110:6443/ping` and the joining agent do
+not fail certificate validation.
+
+**systemd unit.** On Debian, K3s installs as `k3s.service` (server) or
+`k3s-agent.service` (agent). The unit starts the process at boot and restarts it
+if it dies; the project's scripts also use the unit file as the "already
+installed" marker.
+
 ## How it works
 
 The server generates the cluster state and a join token. An agent only needs the
@@ -29,9 +83,9 @@ ebennixS :6443  ──join──▶  ebennixSW
   The project guards the install on `/etc/systemd/system/k3s.service` and
   `/etc/systemd/system/k3s-agent.service`, so re-provisioning does not restart a
   working cluster.
-- The token comes from the sops-encrypted `.env` (see
-  [`Part_1.md`](Part_1.md)); Vagrant passes it to the role script as
-  `K3S_TOKEN`. The server stores its copy under `/var/lib/rancher/k3s/server/`.
+- The token comes from `.env.local` when present or the sops-encrypted `.env`
+  (see [`Part_1.md`](Part_1.md#secrets)); Vagrant passes it to the role script
+  as `K3S_TOKEN`. The server stores its copy under `/var/lib/rancher/k3s/server/`.
 - `--node-ip` pins the node's advertised address to the cluster NIC, and
   `--flannel-iface=ens7` keeps pod traffic on the same network. Without them K3s
   would pick the management NIC and the two VMs would talk over the wrong link.

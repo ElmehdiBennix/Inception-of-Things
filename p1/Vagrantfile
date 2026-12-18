@@ -20,10 +20,14 @@ Vagrant.configure(2) do |config|
   # instead if a shared folder is ever needed.
   config.vm.synced_folder '.', '/vagrant', disabled: true
 
-  # The cluster token comes from the sops-encrypted .env at the repository root.
+  # The cluster token comes from the repository root: a plaintext .env.local
+  # (gitignored) wins when present so the lab can run without the sops/age key;
+  # otherwise .env is used and decrypted with sops when it is encrypted.
   # Only commands that can provision need it: `vagrant destroy` and `ssh` must
   # keep working when the age key is not available.
-  env_file = File.expand_path('../.env', __dir__)
+  root_dir = File.expand_path('..', __dir__)
+  env_local = File.join(root_dir, '.env.local')
+  env_file = File.file?(env_local) ? env_local : File.join(root_dir, '.env')
   needs_token = %w[up provision].include?(ARGV.first) ||
                 (ARGV.first == 'reload' && ARGV.include?('--provision'))
 
@@ -32,8 +36,9 @@ Vagrant.configure(2) do |config|
     unless File.file?(env_file)
       abort <<~MSG
         error: #{env_file} is missing.
-        Copy .env.template to .env, set K3S_TOKEN, and run `make secrets-encrypt`;
-        see .env.template for the sops/age workflow.
+        For a local run, create #{env_local} with K3S_TOKEN=<random token>
+        (it is gitignored). Otherwise copy .env.template to .env, set
+        K3S_TOKEN, and run `make secrets-encrypt`; see .env.template.
       MSG
     end
 
@@ -52,7 +57,8 @@ Vagrant.configure(2) do |config|
           error: cannot decrypt #{env_file} with sops.
           Check that the age private key is available (default:
           ~/.config/sops/age/keys.txt) or replace the recipient in .sops.yaml
-          with your own key; see .env.template.
+          with your own key; see .env.template. For a local run without the
+          key, create a plaintext .env.local instead.
         MSG
       end
     end
